@@ -72,7 +72,7 @@ tabs.forEach((tab,i)=>{
   };
 });
 
-const inputs=touch?['Left stick','Drag','Double tap','Tap prompt']:['WASD / Arrow keys','Drag mouse','Space','Enter'];
+const inputs=touch?['Left stick','Drag','Bottom right','Tap prompt']:['WASD / Arrow keys','Drag mouse','Space','Enter'];
 ['Walk','Look around','Switch day and night','View painting'].forEach((label,i)=>{
   const key=document.createElement('dt'),action=document.createElement('dd');
   key.textContent=inputs[i];action.textContent=label;

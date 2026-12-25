@@ -28,7 +28,7 @@ Walk up to a frame and face it. Use Enter or the on-screen prompt to open it. Dr
 
 - Home opens with Five Crows. The supporting works and gallery grid use lazy-loaded WebP files from `public/previews`. The viewer requests the original.
 - Entering the walk first checks WebGL 2 support. Only then does the web build request the walk and Three.js chunks. The normal gallery remains available without WebGL.
-- The sound mixer fetches local MP3 files within earshot and releases silent loops. Muting suspends playback. Space or a double tap in the walk switches between sunset and night.
+- The sound mixer fetches local MP3 files within earshot and releases silent loops. Muting suspends playback. Press Space or tap the Day or Night button at the bottom right of the touchscreen to switch between sunset and night.
 - The two animation systems share `instances.js` and upload only the active portions of their buffers. Foliage detail falls off at distance. The renderer also limits resolution and frame rate on smaller devices.
 
 To smoke-test a build, open a fresh tab at `#gallery`, check the thumbnails and lightbox arrows, and verify that no Three.js or audio requests have fired. Then enter `#walk`, switch lighting, toggle mute, exit, and re-enter. Check the touch stick and drag controls on a narrow screen.

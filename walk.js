@@ -32,10 +32,17 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   const nightObjects=new T.Group();
   scene.add(nightObjects);
   const lanterns=[],perches=[];
+  const dayNight=document.getElementById('day-night');
+  dayNight.hidden=!touch;
   let night,manual=false,checkAt=0,viewDirty=true;
   function setNight(on) {
     if(on===night)return;
     night=on;viewDirty=true;
+    if(touch){
+      dayNight.classList.toggle('night',on);
+      dayNight.querySelector('span').textContent=on?'Day':'Night';
+      dayNight.setAttribute('aria-label',on?'Switch to day':'Switch to night');
+    }
     nightObjects.visible=on;
     nightMix.value=on?1:0;
     for(const {colors,lit} of groundTiles){
@@ -1074,6 +1081,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   const listen=(obj,type,fn,capture=false)=>obj.addEventListener(type,fn,{capture,signal:events.signal});
   let yaw=innerWidth<innerHeight?.36:.18,pitch=-.06;
   function switchLight(){manual=true;setNight(!night)}
+  if(touch)listen(dayNight,'click',switchLight);
   listen(window,'keydown',e=>{
     if(e.code==='Space'){e.preventDefault();if(!e.repeat)switchLight()}
   });
@@ -1081,9 +1089,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   const hint=document.getElementById('hint');
   stick.hidden=!touch;hint.style.opacity='1';
   let stickId,lookId,sx=0,sz=0,lastX=0,lastY=0,stickRect=null;
-  let lastTap,tap;
   function reset(){
-    lastTap=tap=null;
     keys.clear();lookId=stickId=null;sx=sz=0;puck.style.transform='';
   }
   const viewer=paintingViewer(canvas,listen,reset,touch);
@@ -1095,7 +1101,6 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
       sx=x/scale;sz=y/scale;
       puck.style.transform='translate('+sx*31+'px,'+sz*31+'px)';
     }else if(e.pointerId===lookId){
-      if(tap&&hypot(e.clientX-tap.x,e.clientY-tap.y)>9)tap=null;
       const speed=e.pointerType==='touch'?.006:.004;
       yaw-=(e.clientX-lastX)*speed;pitch=clamp(pitch-(e.clientY-lastY)*speed,-1.37,1.37);
       lastX=e.clientX;lastY=e.clientY;viewDirty=true;
@@ -1104,19 +1109,11 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   listen(stick,'pointerdown',e=>{stickId=e.pointerId;stickRect=stick.getBoundingClientRect();stick.setPointerCapture(stickId);drag(e)});
   listen(canvas,'pointerdown',e=>{
     if(lookId!=null)return;
-    if(e.pointerType==='touch')tap={x:e.clientX,y:e.clientY,time:e.timeStamp};
     lookId=e.pointerId;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture(lookId);
   });
   listen(window,'pointermove',drag);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])listen(window,type,e=>{
-    if(e.pointerId===lookId){
-      if(type==='pointerup'&&tap&&e.timeStamp-tap.time<280){
-        if(lastTap&&e.timeStamp-lastTap.time<380&&hypot(lastTap.x-tap.x,lastTap.y-tap.y)<42){
-          switchLight();lastTap=null;
-        }else lastTap=tap;
-      }
-      tap=null;lookId=null;
-    }
+    if(e.pointerId===lookId)lookId=null;
     if(e.pointerId===stickId){stickId=null;sx=sz=0;puck.style.transform=''}
   });
   listen(window,'keydown',e=>{
