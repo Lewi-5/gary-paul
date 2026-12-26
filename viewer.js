@@ -1,4 +1,5 @@
 import {clamp} from './math.js';
+import roomUrl from './art/room.webp';
 
 // The original image is requested only for the open work. Both views share it.
 export const viewer=createViewer();
@@ -7,13 +8,19 @@ function createViewer(){
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const listen=(element,type,handler,capture=false)=>element.addEventListener(type,handler,capture);
   const dialog=/** @type {HTMLDialogElement} */(document.getElementById('inspection'));
-  const closeButton=dialog.querySelector('.dismiss');
+  const closeButton=/** @type {HTMLButtonElement} */(dialog.querySelector('.dismiss'));
   const card=/** @type {HTMLElement} */(dialog.querySelector('.art-card'));
   const picture=card.querySelector('img');
   const detail=/** @type {HTMLElement} */(dialog.querySelector('.detail-window'));
   const crop=detail.querySelector('img');
   picture.decoding=crop.decoding='async';
   const title=dialog.querySelector('h2');
+  const contextButton=document.getElementById('show-room');
+  const room=/** @type {HTMLDialogElement} */(document.getElementById('context-view'));
+  const backdrop=room.querySelector('img');
+  const frame=/** @type {HTMLElement} */(room.querySelector('.room-frame'));
+  const hanging=frame.querySelector('img');
+  const status=room.querySelector('[role=status]');
   let work,pan,tilt,focusX,focusY,width,height,cardW=1,cardH=1,detailW=1,detailH=1;
   const hint=document.getElementById('dismiss-hint');
   const [previous,next]=/** @type {NodeListOf<HTMLButtonElement>} */(dialog.querySelectorAll('.turn-page button'));
@@ -39,7 +46,13 @@ function createViewer(){
     crop.style.width=width+'px';crop.style.height=height+'px';
     position(width*x/100,height*y/100);
   }
-  function show(item,group=[],canvas=null){
+  // Reuse the image already painted in the grid until the original is decoded.
+  const original=new Image();
+  function display(src){
+    picture.src=crop.src=src;
+    if(room.open)hanging.src=src;
+  }
+  function show(item,group=[],canvas=null,preview=''){
     if(!item)return;
     settle();
     work=item;
@@ -51,10 +64,43 @@ function createViewer(){
     title.textContent=name;
     dialog.style.setProperty('--ratio',String(work[2]/work[3]));
     picture.alt=name;
-    crop.src=picture.src='paintings/'+file;
+    display(preview||'previews/'+file+'.webp');
+    original.src='paintings/'+file;
+    original.decode().then(()=>{
+      if(dialog.open&&work===item)display(original.src);
+    }).catch(()=>{}); // A cancelled or failed request leaves the preview in place.
     if(!dialog.open)dialog.showModal();
     size();
   }
+  function openRoom(){
+    const [,name,w,h]=work;
+    // Estimate a relative size from the source resolution, softened for small
+    // scans. Keep the whole canvas inside the clear wall above the chair.
+    const scale=Math.min(1000/w,710/h,.33*Math.sqrt(2150/Math.max(w,h)));
+    frame.style.width=(w*scale/2304*100)+'%';
+    frame.style.aspectRatio=w+' / '+h;
+    hanging.alt=name+' on the living room wall';
+    hanging.src=picture.src;
+    if(!backdrop.naturalWidth){
+      status.textContent='Loading room…';
+      backdrop.src=roomUrl;
+    }
+    room.showModal();
+  }
+  function closeRoom(){
+    room.close();
+    hanging.removeAttribute('src');
+    if(returnCanvas)closeButton.focus({preventScroll:true});
+  }
+  listen(backdrop,'load',()=>{
+    status.textContent='';
+    room.classList.add('ready');
+  });
+  listen(backdrop,'error',()=>{status.textContent='The room could not load. Please try again.'});
+  listen(contextButton,'click',openRoom);
+  listen(room.querySelector('.dismiss'),'click',closeRoom);
+  listen(room,'click',event=>{if(event.target===room)closeRoom()});
+  listen(room,'cancel',event=>{event.preventDefault();closeRoom()});
   function settle(){
     tilt=pan=null;
     card.style.transform='';
@@ -63,8 +109,10 @@ function createViewer(){
   }
   function close(){
     if(!dialog.open)return;
+    if(room.open)closeRoom();
     dialog.close();
     settle();
+    original.removeAttribute('src');
     picture.removeAttribute('src');crop.removeAttribute('src');
     returnCanvas?.focus({preventScroll:true});
     returnCanvas=null;list=[];
@@ -82,6 +130,18 @@ function createViewer(){
   listen(window,'keydown',event=>{
     const enter=event.key==='Enter';
     if(!dialog.open||event.key==='Tab')return;
+    if(room.open){
+      event.stopImmediatePropagation();
+      if(enter||event.key==='Escape'){
+        event.preventDefault();
+        if(!event.repeat)closeRoom();
+      }
+      return;
+    }
+    if((event.code==='Space'||enter)&&event.target===contextButton){
+      event.stopImmediatePropagation();
+      return;
+    }
     if((event.code==='Space'||enter)&&event.target.closest?.('.turn-page'))return;
     if(event.code==='Space'&&event.target===closeButton)return;
     event.preventDefault();

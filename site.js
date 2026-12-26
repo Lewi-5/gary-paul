@@ -32,7 +32,7 @@ function frame(work,group){
   const label=document.createElement('span');
   label.textContent=name;
   button.append(img,label);
-  button.onclick=()=>viewer.show(work,group);
+  button.onclick=()=>viewer.show(work,group,null,img.currentSrc);
   return button;
 }
 function home(){
@@ -42,7 +42,7 @@ function home(){
   cover.sizes='100vw';
   cover.srcset=`previews/${hero[0]}.webp 800w, paintings/${hero[0]} ${hero[2]}w`;
   cover.src='paintings/'+hero[0];
-  $('#hero-art').onclick=()=>viewer.show(hero,featured);
+  $('#hero-art').onclick=()=>viewer.show(hero,featured,null,cover.currentSrc);
   for(const work of featured.slice(1))$('.featured').append(frame(work,featured));
 }
 $('#scroll').onclick=()=>$('.featured').scrollIntoView({

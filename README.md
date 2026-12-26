@@ -24,6 +24,8 @@ To change a detail or title, edit the row and rebuild. For new source images or 
 
 Walk up to a frame and face it. Use Enter or the on-screen prompt to open it. Drag the artwork to tilt it, or drag the detail to pan. Arrow keys move the detail. Enter, Escape or the close button returns to the same viewpoint.
 
+“Painting in context” opens a room preview from any painting. Close it with ×, Escape or Enter to return to the same detail view. The placement uses the 2304 × 1726 room photo in `art/room.webp` and estimates scale from the painting's pixel dimensions. It does not represent measured canvas sizes.
+
 ## What loads when
 
 - Home opens with Five Crows. The supporting works and gallery grid use lazy-loaded WebP files from `public/previews`. The viewer requests the original.
