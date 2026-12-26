@@ -1,4 +1,21 @@
-import {BufferGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, InstancedMesh, Matrix4, Object3D, Vector3} from 'three';
+import {BufferGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, InstancedMesh, Matrix4, Object3D} from 'three';
+
+// Decode off the main thread before GPU upload so new textures never hitch or
+// flash black frames. Avoids pulling Three's TextureLoader/ImageLoader/Loader.
+export function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const fail = () => reject(Error('Image failed: ' + url));
+    const finish = () => resolve(img);
+    img.onerror = fail;
+    img.src = url;
+    if (img.decode) img.decode().then(finish, () => {
+      if (img.complete && img.naturalWidth) finish();
+      else fail();
+    });
+    else img.onload = finish;
+  });
+}
 
 // Compact procedural geometries to avoid pulling PolyhedronGeometry,
 // CircleGeometry, RingGeometry, Shape/Path and ExtrudeGeometry into three-core.
@@ -172,7 +189,18 @@ export function makeInstances(scene, defaultMaterial) {
   const pools = [];
   const origin = new Object3D(), piece = new Object3D();
   const world = new Matrix4(), color = new Color();
-  const up = new Vector3(0,1,0), dir = new Vector3();
+  const colors = new Map();
+
+  function writeColor(m, i, tint) {
+    let rgb = colors.get(tint);
+    if (!rgb) {
+      color.setHex(tint);
+      rgb = [color.r, color.g, color.b];
+      if (colors.size < 512) colors.set(tint, rgb);
+    }
+    const c = m.instanceColor.array, k = i * 3;
+    c[k] = rgb[0]; c[k+1] = rgb[1]; c[k+2] = rgb[2];
+  }
 
   function pool(name, geometry, capacity, material=defaultMaterial) {
     const m = new InstancedMesh(geometry, material, capacity);
@@ -199,8 +227,8 @@ export function makeInstances(scene, defaultMaterial) {
     piece.updateMatrix();
     world.multiplyMatrices(origin.matrix,piece.matrix);
     const i = m.count++;
-    m.setMatrixAt(i,world);
-    m.setColorAt(i,color.setHex(tint));
+    m.instanceMatrix.array.set(world.elements, i * 16);
+    writeColor(m, i, tint);
   }
 
   function part(m,x,y,z,w,h,d,tint,rx=0,ry=0,rz=0) {
@@ -218,7 +246,7 @@ export function makeInstances(scene, defaultMaterial) {
       a[k+13] = o1*x + o5*y + o9*z + o[13];
       a[k+14] = o2*x + o6*y + o10*z + o[14];
       a[k+15] = 1;
-      m.setColorAt(i, color.setHex(tint));
+      writeColor(m, i, tint);
       return;
     }
     piece.position.set(x,y,z);
@@ -228,11 +256,44 @@ export function makeInstances(scene, defaultMaterial) {
   }
 
   function segment(m,x,y,z,u,v,w,r,tint,depth=1) {
-    dir.set(u-x,v-y,w-z);
-    piece.position.set((x+u)/2,(y+v)/2,(z+w)/2);
-    piece.scale.set(r,dir.length()+.002,r*depth);
-    piece.quaternion.setFromUnitVectors(up,dir.normalize());
-    push(m,tint);
+    const dx = u - x, dy = v - y, dz = w - z;
+    const len = Math.hypot(dx, dy, dz), inv = len ? 1 / len : 0;
+    const nx = dx * inv, ny = dy * inv, nz = dz * inv;
+    let m00, m10, m20, m01, m11, m21, m02, m12, m22;
+    if (ny < -1 + 1e-8) {
+      m00 = -1; m10 = 0; m20 = 0;
+      m01 = 0; m11 = -1; m21 = 0;
+      m02 = 0; m12 = 0; m22 = 1;
+    } else {
+      const s = 1 / (1 + ny);
+      m00 = 1 - nx*nx*s; m10 = -nx; m20 = -nx*nz*s;
+      m01 = nx; m11 = ny; m21 = nz;
+      m02 = -nx*nz*s; m12 = -nz; m22 = 1 - nz*nz*s;
+    }
+    const sy = len + .002, sz = r * depth;
+    const px = (x + u) * .5, py = (y + v) * .5, pz = (z + w) * .5;
+    const o = origin.matrix.elements;
+    const i = m.count++, k = i * 16, a = m.instanceMatrix.array;
+    const o0 = o[0], o1 = o[1], o2 = o[2];
+    const o4 = o[4], o5 = o[5], o6 = o[6];
+    const o8 = o[8], o9 = o[9], o10 = o[10];
+    a[k]    = (o0*m00 + o4*m10 + o8*m20) * r;
+    a[k+1]  = (o1*m00 + o5*m10 + o9*m20) * r;
+    a[k+2]  = (o2*m00 + o6*m10 + o10*m20) * r;
+    a[k+3]  = 0;
+    a[k+4]  = (o0*m01 + o4*m11 + o8*m21) * sy;
+    a[k+5]  = (o1*m01 + o5*m11 + o9*m21) * sy;
+    a[k+6]  = (o2*m01 + o6*m11 + o10*m21) * sy;
+    a[k+7]  = 0;
+    a[k+8]  = (o0*m02 + o4*m12 + o8*m22) * sz;
+    a[k+9]  = (o1*m02 + o5*m12 + o9*m22) * sz;
+    a[k+10] = (o2*m02 + o6*m12 + o10*m22) * sz;
+    a[k+11] = 0;
+    a[k+12] = o0*px + o4*py + o8*pz + o[12];
+    a[k+13] = o1*px + o5*py + o9*pz + o[13];
+    a[k+14] = o2*px + o6*py + o10*pz + o[14];
+    a[k+15] = 1;
+    writeColor(m, i, tint);
   }
 
   function begin() {

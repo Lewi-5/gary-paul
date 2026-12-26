@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {approachHeight,beachFloor,buildBeach,caveFloor,oceanGrid,spur,surf} from './beach.js';
 import firImage from './fir.webp';
-import {icosahedronGeo,makeInstances,ringGeo,windowWallGeo} from './instances.js';
+import {icosahedronGeo,loadImage,makeInstances,ringGeo,windowWallGeo} from './instances.js';
 import {clamp, makeRng, sampleGrid, smooth} from './math.js';
 import {isHeadlandNight} from './daylight.js';
 import {makeNature} from './nature.js';
@@ -12,10 +12,14 @@ import {paintingViewer} from './viewer.js';
 import {makeSoundscape} from './sound.js';
 
 // A single scene is created only after the visitor opts in.
-export function enterWalk(canvas, gl, touch, fail, audioContext) {
+export async function enterWalk(canvas, gl, touch, fail, audioContext, reveal) {
+  let alive = true;
   const renderer = new T.WebGLRenderer({canvas, context:gl, antialias:false});
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(68,1,.05,480);
   const paintings=makePaintings(scene);
+  // Decode the foliage and starting exhibition sheet while the scene builds.
+  const coastReady=paintings.preload('coast');
+  const firReady=loadImage(firImage).catch(()=>null);
   const small = touch || innerWidth < 760 || navigator.hardwareConcurrency <= 4;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const {sin,cos,abs,min,max,sqrt,PI,hypot} = Math, TAU=2*PI;
@@ -95,7 +99,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   const flat = new T.MeshBasicMaterial();
   const boxGeo=new T.BoxGeometry(), ballGeo=icosahedronGeo();
   const cylinderGeo=new T.CylinderGeometry(1,1,1,16), coneGeo=new T.CylinderGeometry(0,1,1,9);
-  const quad=new T.PlaneGeometry(), batch=new Map(), dummy=new T.Object3D(), _c=new T.Color();
+  const quad=new T.PlaneGeometry(), batch=new Map(), dummy=new T.Object3D(), _c=new T.Color(), _c2=new T.Color();
   /** @type {T.Material} */
   const style=solid;
   const bulbs=new T.MeshBasicMaterial(), flowers=new T.MeshBasicMaterial();
@@ -177,12 +181,14 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
        vec3 d=normalize(v);float h=max(.001,d.y);
        vec3 col=mix(horizon,topColor,1.-exp(-h*3.6));
        float a=length(d-sun);
-       vec2 p=d.xz/(h+.08);
-       float cloud=smoothstep(.47,.71,fb(p*vec2(1.6,3.8)+2.*fb(p)));
-       col=mix(col,mix(vec3(1.,.51,.27),vec3(.069,.048,.126),dark),cloud*smoothstep(.01,.21,h)*.79);
+       if(h>.01){
+         vec2 p=d.xz/(h+.08);
+         float cloud=smoothstep(.47,.71,fb(p*vec2(1.6,3.8)+2.*fb(p)));
+         col=mix(col,mix(vec3(1.,.51,.27),vec3(.069,.048,.126),dark),cloud*smoothstep(.01,.21,h)*.79);
+       }
        col+=mix(vec3(1.,.64,.29),vec3(.36,.43,.78),dark)*(.44*exp(-a*4.)+.58*exp(-a*19.));
        col=mix(col,vec3(1.,.98,.85),1.-smoothstep(.030,.032,a));
-       if(dark>.5){
+       if(dark>.5 && h>.085){
          vec2 star=vec2(atan(d.z,d.x),asin(d.y))*93.;
          float b=hash(floor(star));
          col+=smoothstep(.085,.29,h)*step(.98,b)*(.45+.85*fract(b*338.))* (1.-smoothstep(.04,.21,length(fract(star)-.5)));
@@ -305,9 +311,9 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
       const end=smooth((z-centre-portraits.start-portraits.length-.8)/4);
       h+=(summit-h)*(1-side)*(1-end)*smooth((z-centre-7)/.8);
     }
-    for(const p of pads){
+    if(pads.length && x>=padMinX && x<=padMaxX && z>=padMinZ && z<=padMaxZ)for(const p of pads){
       let dx=x-p.x,dz=z-p.z;
-      if(abs(dx)>6+p.spread||abs(dz)>6+p.spread)continue;
+      if(abs(dx)>p.reach||abs(dz)>p.reach)continue;
       let u=dx*p.ca-dz*p.sa,v=dx*p.sa+dz*p.ca;
       // Level the ground a little beyond each corner so even the coarser
       // phone terrain meets the entire perimeter of the timber floor.
@@ -334,19 +340,26 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
       const y=-13+t*(13+(83+20*k)*shape)*cut+rand();
       p.setXYZ(i,-62-r*sin(a),y,-60-r*cos(a));
       const snow=y>max(29,55+9*k+5*sin(37*a)+range(-7,7));
-      cols.push(...rgb(snow?0xd9e6ff:k?0x707792:0x404966).toArray());
+      _c.setHex(snow?0xd9e6ff:k?0x707792:0x404966);
+      cols.push(_c.r,_c.g,_c.b);
     }
     g.setAttribute('color',new T.Float32BufferAttribute(cols,3));g.computeVertexNormals();
     mesh(g,mountainMat);
   }
   const groundTiles=[],trailRim=[];
+  let lastTile=null;
   // Sample the same diagonal used by PlaneGeometry, including its coarser
   // mobile tessellation. The continuous height function rounds off the lip.
   function surfaceAt(x,z){
-    for(const {p,cols,rows,x0,z0,invDx,invDz} of groundTiles){
-      const u=(x-x0)*invDx,v=(z-z0)*invDz;
-      if(u<0 || v<0 || u>=cols || v>=rows)continue;
-      return sampleGrid(p,cols,u,v);
+    if(lastTile){
+      const u=(x-lastTile.x0)*lastTile.invDx,v=(z-lastTile.z0)*lastTile.invDz;
+      if(u>=0 && v>=0 && u<lastTile.cols && v<lastTile.rows)return sampleGrid(lastTile.p,lastTile.cols,u,v);
+    }
+    for(const tile of groundTiles){
+      const u=(x-tile.x0)*tile.invDx,v=(z-tile.z0)*tile.invDz;
+      if(u<0 || v<0 || u>=tile.cols || v>=tile.rows)continue;
+      lastTile=tile;
+      return sampleGrid(tile.p,tile.cols,u,v);
     }
     return ground(x,z);
   }
@@ -433,11 +446,17 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
       if(z1===-91){groundTiles.unshift(groundTiles.pop());seed=terrainSeed}
     }
   }
-  const leaves=new T.MeshBasicMaterial({
-    map:new T.TextureLoader().load(firImage,()=>renderer.shadowMap.needsUpdate=true),
-    alphaTest:.46,side:T.DoubleSide
-  });
-  leaves.map.colorSpace=T.SRGBColorSpace;
+  const leaves=new T.MeshBasicMaterial({alphaTest:.46,side:T.DoubleSide,visible:false});
+  function setFir(img){
+    if(!img || !alive || leaves.map)return;
+    const map=new T.Texture(img);
+    map.colorSpace=T.SRGBColorSpace;
+    map.needsUpdate=true;
+    leaves.map=map;
+    leaves.visible=true;
+    leaves.needsUpdate=true;
+    renderer.shadowMap.needsUpdate=true;
+  }
   function nearDoubleDeck(x,z,margin){
     return pads.some(p=>{
       if(!p.spread)return false;
@@ -474,7 +493,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
       let h=range(6,16),a=rand()*PI,r=h*.013,y=ground(x,z);
       if(x< -13&&d>15 && x> -75)h*=.76;
       if(x< -13 && x> -68 && d<8)h*=.72;
-      const tint=rgb(0xffe6c6).multiplyScalar(range(.57,1.15));
+      const tint=_c2.setHex(0xffe6c6).multiplyScalar(range(.57,1.15));
       // Keep trunks clear of the two game trails beyond the walking boundary.
       const viewGap=x>entrance-portraits.mid&&x<entrance+2 &&
         z>centre+10&&z<centre+portraits.start+portraits.length-2;
@@ -502,11 +521,12 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
         }
       }
       const reserved=river.reserved(x,z) || (x< -5 && abs(z+51)<4);
-      const h=range(.08,.47),c=rgb(pick([0xbc9b52,0xa7a652,0x84903f,0x6f7636]));
+      const skipGrass=reserved || spur(x,z)<1.9 || nearDoubleDeck(x,z,.44);
+      const h=range(.08,.47),c=_c.setHex(pick([0xbc9b52,0xa7a652,0x84903f,0x6f7636]));
       for(let j=0;j<5;j++){
         const x0=x+range(-.18,.18),z0=z+range(-.16,.16),a=rand()*PI,w=range(.015,.043);
         const height=h*range(.44,1.22);
-        if(reserved || spur(x,z)<1.9 || nearDoubleDeck(x,z,.44))continue;
+        if(skipGrass)continue;
         const left=x0-w*cos(a),right=x0+w*cos(a),back=z0-w*sin(a),front=z0+w*sin(a);
         const tipX=x0+h*.29,tipZ=z0+h*.1;
         if(x0>edge(z0)-1.05 || tipX>edge(tipZ)-1)continue;
@@ -555,7 +575,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
         const yaw=2.4*j,reach=(fern?.79:.52)*(.55+random()*.56);
         const h=fern?.45+.3*random():.48+.65*random();
         const pos=t=>[sin(yaw)*reach*t,h*(fern?sin(t*2.35):t)-.025,cos(yaw)*reach*t];
-        const stem=rgb(fern?0x789040:0x684731);
+        const stem=_c.setHex(fern?0x789040:0x684731);
         const n=fern?(small?7:10):6;
         for(let k=1;k<=n;k++){
           const t=k/n,p=pos(t);
@@ -565,10 +585,11 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
             const a=yaw+s*(fern?1.06:.68+random());
             const d=fern?.241*(1.42-t):.17+random()*.21;
             const y=p[1]+(fern?.042:.13*(random()-.24));
-            const c=rgb(fern?[0x668435,0x829e3c,0x4e772c][j%3]:
+            const c=_c.setHex(fern?[0x668435,0x829e3c,0x4e772c][j%3]:
               [0x416638,0x62813b,0x384f2d,0x718639][Math.floor(random()*4)]);
             leaf(p,[p[0]+d*sin(a),y,p[2]+d*cos(a)],fern?.039:.094,a,c,.026);
           }
+          stem.setHex(fern?0x789040:0x684731);
         }
       }
       const g=new T.BufferGeometry();
@@ -677,13 +698,16 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
     return {piece,block};
   }
   // Keep the original pad order for the cyclist, bench and wildlife cues.
+  let padMinX=Infinity,padMaxX=-Infinity,padMinZ=Infinity,padMaxZ=-Infinity;
   function trailShelter(x,y,z,a,i){
     const alpine=i>=7,bench=i===6,extra=bench?1.64:0;
     const pair=Number([4,5,9,10].includes(i));
-    const spread=pair*1.73,span=spread*2,scale=1+span/5.4,inset=pair*.48;
+    const spread=pair*1.73,span=spread*2,scale=1+span/5.4,inset=pair*.48,reach=6+spread;
     const wallX=x-extra*sin(a),wallZ=z-extra*cos(a);
     const {piece:b,block}=site(wallX,y,wallZ,a);
-    pads.push({x,y,z,a,ca:cos(a),sa:sin(a),bench,spread,inset});
+    pads.push({x,y,z,a,ca:cos(a),sa:sin(a),bench,spread,inset,reach});
+    padMinX=min(padMinX,x-reach);padMaxX=max(padMaxX,x+reach);
+    padMinZ=min(padMinZ,z-reach);padMaxZ=max(padMaxZ,z+reach);
     if(bench){
       for(let j=0;j<4;j++)b(0,.485,2.52+j*.132,2.48,.085,.118,0xaa7241);
       for(const s of [-1,1]){
@@ -927,7 +951,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
     const floorShade=makeRng(704);
     const rows=Math.ceil(galleryDepth/2),plank=galleryDepth/rows;
     for(let i=0;i<16;i++)for(let j=0;j<rows;j++)
-      b(i-7.5,-.043,(j+.5)*plank,.992,.1,plank-.006,rgb(0xb69472).multiplyScalar(.91+.19*floorShade()));
+      b(i-7.5,-.043,(j+.5)*plank,.992,.1,plank-.006,_c2.setHex(0xb69472).multiplyScalar(.91+.19*floorShade()));
     b(0,5.55,galleryDepth/2-.8,17.4,.36,galleryDepth+3.8,bronze);
     for(let j=0;-2+j*.55<galleryDepth+.7;j++)b(0,5.3,-2+j*.55,16.75,.14,.12,oak);
     for(let j=0;j*4<galleryDepth;j++){
@@ -1050,7 +1074,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   const museumSign=trail();
   pavilion(-36,river.plaza,-101);
   pavilion(-49.4,river.plaza,-100.5,.28,2);
-  const pond=river.build({box,tube,oval,mesh,obstacles,wood,metal,lamp,sign,ground,solid});
+  const pond=river.build({box,tube,oval,mesh,quad,obstacles,wood,metal,lamp,sign,ground,solid});
   // Keep the entire gallery in its own batches, including the night lights.
   flush();
   const firstRoomMesh=scene.children.length,firstSconce=nightObjects.children.length;
@@ -1067,11 +1091,37 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   const beachBlocks=obstacles.splice(firstBeachBlock);
   paintings.finish();
   setNight(isHeadlandNight());
-  const {update:visitors,bikeAtBend}=makeVisitors({scene,route,ground,parking,entrance,centre,summit,exitDoors,small,fade,pads,pond,galleryDepth,portraits,inView:shore.inView});
+  const {update:visitors,bikeAtBend}=makeVisitors({scene,route,ground,parking,entrance,centre,summit,exitDoors,small,fade,quad,boxGeo,solid,pads,pond,galleryDepth,portraits,inView:shore.inView});
   const nature=makeNature({scene,shore,tiledRoofs,ground:surfaceAt,entrance,centre,summit,pads,galleryDepth,portraits,small,reduced,fade,
-    ridge,perches,museumSign,river,pond,lanterns,bikeAtBend,rabbitGate:pads[2].z-1,deerGate:pads[6].z+1});
+    quad,ballGeo,solid,ridge,perches,museumSign,river,pond,lanterns,bikeAtBend,rabbitGate:pads[2].z-1,deerGate:pads[6].z+1});
 
   const events=new AbortController();
+  const keys=new Set(),stick=document.getElementById('stick'),puck=/** @type {HTMLElement} */ (stick.firstElementChild);
+  const hint=document.getElementById('hint');
+  let stickId,lookId,sx=0,sz=0,lastX=0,lastY=0,stickRect=null,frameId,viewer;
+  function reset(){
+    keys.clear();lookId=stickId=null;sx=sz=0;puck.style.transform='';
+  }
+  function dispose(){
+    alive=false;cancelAnimationFrame(frameId);paintings.dispose();viewer?.close();events.abort();reset();
+    const resources=new Set();
+    scene.traverse(/** @param {any} m */ m=>{
+      if(m.isInstancedMesh)resources.add(m);
+      if(m.geometry)resources.add(m.geometry);
+      if(m.material){resources.add(m.material);if(m.material.map)resources.add(m.material.map)}
+    });
+    resources.forEach(r=>r.dispose());
+    for(const rt of skyCache)if(rt)rt.dispose();
+    skyGeo.dispose();skyMat.dispose();
+    light.shadow.dispose();renderer.dispose();
+    if(!gl.isContextLost())renderer.forceContextLoss();
+  }
+  // Finish decoding the initial foliage and coastal paintings before the first
+  // frame so neither pops in after the walk opens, without blocking indefinitely.
+  const firDone=firReady.then(setFir);
+  await Promise.race([Promise.all([firDone,coastReady]),new Promise(r=>setTimeout(r,4000))]);
+  if(reveal && !reveal()){dispose();return null}
+
   let mix;
   if(audioContext){
     try {
@@ -1085,14 +1135,8 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
   listen(window,'keydown',e=>{
     if(e.code==='Space'){e.preventDefault();if(!e.repeat)switchLight()}
   });
-  const keys=new Set(),stick=document.getElementById('stick'),puck=/** @type {HTMLElement} */ (stick.firstElementChild);
-  const hint=document.getElementById('hint');
   stick.hidden=!touch;hint.style.opacity='1';
-  let stickId,lookId,sx=0,sz=0,lastX=0,lastY=0,stickRect=null;
-  function reset(){
-    keys.clear();lookId=stickId=null;sx=sz=0;puck.style.transform='';
-  }
-  const viewer=paintingViewer(canvas,listen,reset,touch);
+  viewer=paintingViewer(canvas,listen,reset,touch);
   function drag(e){
     if(e.pointerId===stickId){
       const r=stickRect||(stickRect=stick.getBoundingClientRect());
@@ -1231,8 +1275,23 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
     stickRect=null;viewDirty=true;
   }
   listen(window,'resize',resize);resize();
-  let elapsed=0,prev=0,frameId,alive=true,windowTime=0,frames=0;
+  let elapsed=0,prev=0,windowTime=0,frames=0;
   const interval=small?32:15;
+  function renderStep(dt){
+    move(dt);clock.value=reduced?0:elapsed;
+    if(elapsed>4 && hint.style.opacity!=='0')hint.style.opacity='0';
+    refreshPlants(camera.position);
+    pond.spray(elapsed,camera,night,shore.inView);
+    const ride=surf(elapsed);
+    breaker.value.set(ride.crest,ride.force,ride.x,ride.z);
+    const rider=visitors(elapsed,camera.position,ride,clock.value);
+    const rain=nature(elapsed,camera.position,night,yaw);
+    if(mix){
+      try {mix(elapsed,camera.position,yaw,night,rider,rain)}
+      catch(error){mix=null;console.warn('Ambient audio unavailable',error)}
+    }
+    renderer.render(scene,camera);
+  }
   function loop(now){
     if(!alive || document.hidden)return;
     frameId=requestAnimationFrame(loop);
@@ -1241,21 +1300,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
     const elapsedMs=prev?now-prev:16;prev=now;
     const dt=min(.08,elapsedMs/1000);elapsed+=elapsedMs/1000;
     if(!manual && elapsed>=checkAt){checkAt=elapsed+60;setNight(isHeadlandNight())}
-    move(dt);clock.value=reduced?0:elapsed;
-    if(elapsed>4 && hint.style.opacity!=='0')hint.style.opacity='0';
-    try{
-      refreshPlants(camera.position);
-      pond.spray(elapsed,camera,night);
-      const ride=surf(elapsed);
-      breaker.value.set(ride.crest,ride.force,ride.x,ride.z);
-      const rider=visitors(elapsed,camera.position,ride,clock.value);
-      const rain=nature(elapsed,camera.position,night,yaw);
-      if(mix){
-        try {mix(elapsed,camera.position,yaw,night,rider,rain)}
-        catch(error){mix=null;console.warn('Ambient audio unavailable',error)}
-      }
-      renderer.render(scene,camera);
-    }catch(error){fail(error);return}
+    try{renderStep(dt)}catch(error){fail(error);return}
     if(elapsed>1){
       windowTime+=elapsedMs;frames++;
       if(windowTime>=2500){
@@ -1272,19 +1317,7 @@ export function enterWalk(canvas, gl, touch, fail, audioContext) {
     if(!document.hidden)frameId=requestAnimationFrame(loop);
   });
   listen(canvas,'webglcontextlost',e=>{e.preventDefault();if(alive)fail(Error('Context lost'))});
+  try{renderStep(0)}catch(error){dispose();throw error}
   frameId=requestAnimationFrame(loop);
-  return function dispose(){
-    alive=false;cancelAnimationFrame(frameId);viewer.close();events.abort();reset();
-    const resources=new Set();
-    scene.traverse(/** @param {any} m */ m=>{
-      if(m.isInstancedMesh)resources.add(m);
-      if(m.geometry)resources.add(m.geometry);
-      if(m.material){resources.add(m.material);if(m.material.map)resources.add(m.material.map)}
-    });
-    resources.forEach(r=>r.dispose());
-    for(const rt of skyCache)if(rt)rt.dispose();
-    skyGeo.dispose();skyMat.dispose();
-    light.shadow.dispose();renderer.dispose();
-    if(!gl.isContextLost())renderer.forceContextLoss();
-  };
+  return dispose;
 }

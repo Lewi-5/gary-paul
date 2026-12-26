@@ -5,7 +5,7 @@ import {makeInstances,makeSpline2D} from './instances.js';
 
 // Five rotating cyclists in addition to the gallery companions. Every 120 seconds
 // the oldest one exits and its slot is reused for the next rider at the trailhead.
-export function makeVisitors({scene,route,ground,parking,entrance,centre,summit,exitDoors,small,fade,pads,pond,galleryDepth,portraits,inView}){
+export function makeVisitors({scene,route,ground,parking,entrance,centre,summit,exitDoors,small,fade,quad,boxGeo,solid,pads,pond,galleryDepth,portraits,inView}){
   const {sin,cos,hypot,PI,max,min,atan2,abs}=Math;
   const profiles=[
     // Jersey, frame, skin, helmet, hair, build, bike
@@ -16,33 +16,33 @@ export function makeVisitors({scene,route,ground,parking,entrance,centre,summit,
     [0xaa4267,0x354e72,0xe4ac87,0x80cec3,0x6a2c18,.93,'city'],
     [0x489762,0xef7849,0xac6742,0xf6d25c,0x33211a,1.05,'race']
   ];
+  const baseRoute=route.map(([x,z],i)=>{
+    const [u,v]=route[min(i+1,route.length-1)], [a,b]=route[max(i-1,0)];
+    const offset=.57/hypot(u-a,v-b);
+    return [x-(v-b)*offset,z+(u-a)*offset];
+  });
   const schedules=profiles.map((_,slot)=>{
     const lane=centre-parking.lanes[slot];
     // Smooth only the riding line. The wheels follow the actual terrain.
-    const points=route.map(([x,z],i)=>{
-      const [u,v]=route[min(i+1,route.length-1)], [a,b]=route[max(i-1,0)];
-      const offset=.57/hypot(u-a,v-b);
-      return [x-(v-b)*offset,z+(u-a)*offset];
-    });
-    points.push([-76,centre-.95],[-78,lane+.45],[-79.65,lane],[entrance+parking.offset,lane]);
+    const points=[...baseRoute,[-76,centre-.95],[-78,lane+.45],[-79.65,lane],[entrance+parking.offset,lane]];
     const curve=makeSpline2D(points,600);
     return {curve,lane,length:curve.getLength(),sequence:null,offset:0,stops:[]};
   });
 
   // One persistent instance buffer per primitive, shared by every figure,
   // frame, spoke and moving joint. Neither meshes nor timers accumulate.
-  const metal=new T.MeshLambertMaterial(), shade=new T.MeshBasicMaterial({
+  const shade=new T.MeshBasicMaterial({
     transparent:true,opacity:.57,depthWrite:false,map:fade
   });
-  const {pool,pose,part:shape,segment,begin,finish}=makeInstances(scene,metal);
+  const {pool,pose,part:shape,segment,begin,finish}=makeInstances(scene,solid);
   const cylinder=pool('Visitor cylinder',new T.CylinderGeometry(1,1,1,small?6:9),640);
   const ball=pool('Visitor ball',new T.SphereGeometry(1,small?8:12,small?6:9),416);
-  const block=pool('Visitor block',new T.BoxGeometry(),110);
+  const block=pool('Visitor block',boxGeo,110);
   // Both tread profiles have the same outer radius and a vertex at the bottom.
   const tire=pool('Visitor tire',new T.TorusGeometry(1,.073,7,small?24:36),14);
   const knobby=pool('Visitor knobby',new T.TorusGeometry(1,.115,7,small?24:36),12);
   const rim=pool('Visitor rim',new T.TorusGeometry(1,.029,5,small?22:36),24);
-  const floor=pool('Visitor floor',new T.PlaneGeometry(),18,shade);
+  const floor=pool('Visitor floor',quad,18,shade);
   function at(x,y,z,yaw,slope=0,roll=0){pose(x,y,z,yaw,1,-slope,roll)}
   function seg(x,y,z,u,v,w,r,c,depth=1){
     segment(cylinder,x,y,z,u,v,w,r,c,depth);
@@ -387,16 +387,16 @@ export function makeVisitors({scene,route,ground,parking,entrance,centre,summit,
     const onPad=smooth((padLength/2+.14-abs(distance-offset))/.14);
     return court+(padTop-courtTop)*onPad;
   }
+  const near=(camera,x,z,r)=>hypot(x-camera.x,z-camera.z)<r;
   function actor(sequence,age,camera){
     const slot=(sequence%6+6)%6,profile=profiles[slot];
     // Once parked, the whole itinerary stays on the museum side of the court.
     if(age>=rideSeconds && camera.x>entrance+12+(small?34:56))return;
     const trip=schedules[slot],{curve,length}=trip;
     if(trip.sequence!==sequence)itinerary(trip,sequence);
-    const near=(x,z,r)=>hypot(x-camera.x,z-camera.z)<r;
     const u=rideProgress(age);
     const p=curve.getPointAt(u,_p);
-    if(age<rideSeconds && (!near(p.x,p.z,small?34:53)||!inView(p.x,ground(p.x,p.z)+1,p.z,2.4)))return copyPos(p);
+    if(age<rideSeconds && (!near(camera,p.x,p.z,small?34:53)||!inView(p.x,ground(p.x,p.z)+1,p.z,2.4)))return copyPos(p);
     const tangent=curve.getTangentAt(u,_t);
     const heading=atan2(tangent.x,tangent.z);
     const a=wheelHeight(p.x+tangent.x*.53,p.z+tangent.z*.53);
@@ -404,24 +404,24 @@ export function makeVisitors({scene,route,ground,parking,entrance,centre,summit,
     const pitch=atan2(a-b,1.06);
     const dist=u*length,phase=dist*1.58;
     const dismount=smooth((age-rideSeconds)/1.52);
-    if(near(p.x,p.z,small?34:53)){
+    if(near(camera,p.x,p.z,small?34:53)){
       at(p.x,(a+b)*.5,p.z,heading,pitch);
-      bicycle(profile,dist/.353,phase,near(p.x,p.z,17));
-      if(age>=offBike)stow(profile,slot,age,phase,p,(a+b)*.5,heading,near(p.x,p.z,16));
+      bicycle(profile,dist/.353,phase,near(camera,p.x,p.z,17));
+      if(age>=offBike)stow(profile,slot,age,phase,p,(a+b)*.5,heading,near(camera,p.x,p.z,16));
       else{
         at(p.x,(a+b)*.5,p.z+dismount*.425,heading,pitch);
-        person(profile,slot,phase,1-dismount,0,0,near(p.x,p.z,15));
+        person(profile,slot,phase,1-dismount,0,0,near(camera,p.x,p.z,15));
       }
     }
     if(age<leaveRack)return age<rideSeconds?copyPos(p):null;
     const {x,z,yaw,stride,gesture}=onFoot(trip,age);
     // Keep the full sightline down both galleries, including on mobile.
-    if(!near(x,z,camera.x<=entrance+1?58:small?35:56)||!inView(x,summit+1,z,2))return;
+    if(!near(camera,x,z,camera.x<=entrance+1?58:small?35:56)||!inView(x,summit+1,z,2))return;
     stepAngle=age*7.35;
     const height=z<centre-8.8?ground(x,z):summit+(x>entrance?.045:.015);
     at(x,height,z,yaw);
     shape(floor,0,.014,0,.83,1.12,1,0x271c11,-PI/2);
-    person(profile,slot,0,0,stride*sin(stepAngle),stride,near(x,z,13),gesture);
+    person(profile,slot,0,0,stride*sin(stepAngle),stride,near(camera,x,z,13),gesture);
   }
   // The stationary visitors use the same instance buffers as the riders.
   let pC=0,pS=0,pNC=0,pNS=0,pY=0,pZ=0,pNod=0,pLook=0;

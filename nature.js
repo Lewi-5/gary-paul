@@ -1,17 +1,17 @@
 import * as T from 'three';
 import {sand} from './beach.js';
 import {clamp, makeRng, smooth} from './math.js';
-import {icosahedronGeo,makeInstances,makeSpline2D,ringGeo} from './instances.js';
+import {makeInstances,makeSpline2D,ringGeo} from './instances.js';
 
 // All clocks and the rain latch belong to one walk. No timers run in the background.
 export function makeNature({scene,shore,tiledRoofs,ground,entrance,centre,summit,pads,galleryDepth,portraits,small,reduced,fade,
-  ridge,perches,museumSign,river,pond,lanterns,bikeAtBend,rabbitGate,deerGate}){
+  quad,ballGeo,solid,ridge,perches,museumSign,river,pond,lanterns,bikeAtBend,rabbitGate,deerGate}){
   const {sin,cos,abs,min,max,PI,hypot,atan2}=Math, TAU=2*PI;
   const color=new T.Color();
-  const {pool,pose,part,segment,begin,finish}=makeInstances(scene,new T.MeshLambertMaterial());
+  const {pool,pose,part,segment,begin,finish}=makeInstances(scene,solid);
   const shapes=pool('Wildlife',new T.SphereGeometry(1,small?8:12,small?6:8),388);
   const legs=pool('Legs',new T.CylinderGeometry(.76,1,1,7),56);
-  const shadows=pool('Animal shadows',new T.PlaneGeometry(),10,new T.MeshBasicMaterial({
+  const shadows=pool('Animal shadows',quad,10,new T.MeshBasicMaterial({
     map:fade,transparent:true,opacity:.59,depthWrite:false
   }));
   function oval(x,y,z,w,h,d,c,rx=0,ry=0,rz=0){
@@ -491,7 +491,7 @@ export function makeNature({scene,shore,tiledRoofs,ground,entrance,centre,summit
     m.name='Humpback';m.visible=false;scene.add(m);return m;
   }
   const whale=whaleModel();
-  const mist=pool('Breath and wake',new T.PlaneGeometry(),72,
+  const mist=pool('Breath and wake',quad,72,
     new T.MeshBasicMaterial({transparent:true,map:fade,opacity:.65,depthWrite:false,side:T.DoubleSide}));
   const foam=pool('Surface ripples',ringGeo(.94,1,44),18,
     new T.MeshBasicMaterial({transparent:true,opacity:.56,side:T.DoubleSide,depthWrite:false}));
@@ -609,7 +609,7 @@ export function makeNature({scene,shore,tiledRoofs,ground,entrance,centre,summit
   const trout=pool('Trout',shapes.geometry,84);
   const tails=pool('Fins',panel([0,.04,0, 0,.13,-.17, 0,0,-.12,
     0,.04,0, 0,0,-.12, 0,-.045,0, 0,-.045,0, 0,0,-.12, 0,-.135,-.17]),16,wings.material);
-  const sparkle=pool('Fireflies and droplets',new T.PlaneGeometry(),110,
+  const sparkle=pool('Fireflies and droplets',quad,110,
     new T.MeshBasicMaterial({map:fade,transparent:true,opacity:.91,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide}));
   sparkle.renderOrder=3;
   function pondLife(t,camera){
@@ -646,7 +646,7 @@ export function makeNature({scene,shore,tiledRoofs,ground,entrance,centre,summit
   const butterfly=pool('Butterflies',panel([0,0,0, .8,0,.78, 1,0,.48,
       0,0,0, 1,0,.48,.78,0,-.04, 0,0,0, .78,0,-.04,.69,0,-.51,
       0,0,0, .69,0,-.51,.23,0,-.62]),64,wings.material);
-  const motes=pool('Lantern moths',icosahedronGeo(),58,wings.material);
+  const motes=pool('Lantern moths',ballGeo,58,wings.material);
   function insects(t,camera,night){
     if(camera.x<entrance)return;
     for(let j=0;j<lanterns.length;j++){
@@ -731,6 +731,7 @@ export function makeNature({scene,shore,tiledRoofs,ground,entrance,centre,summit
     for(let k=0;k<idx.length;k+=3){
       const ia=idx[k]*3,ib=idx[k+1]*3,ic=idx[k+2]*3;
       const ax=pos[ia],az=pos[ia+2];
+      if(abs(ax-lx)>.45||abs(az-lz)>.45)continue;
       const v0x=pos[ic]-ax,v0z=pos[ic+2]-az;
       const v1x=pos[ib]-ax,v1z=pos[ib+2]-az;
       const den=v0x*v1z-v1x*v0z;

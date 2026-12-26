@@ -66,7 +66,7 @@ export function makeRiver({scene,small,clock,nightMix,fade,edge}){
     if(bridge(x,z))return true;
     return bank(x,z)>.48;
   }
-  function build({box,tube,oval,mesh,obstacles,wood,metal,lamp,sign,ground,solid}){
+  function build({box,tube,oval,mesh,quad,obstacles,wood,metal,lamp,sign,ground,solid}){
     // Weathered boards, paired stringers, balusters and handrails.
     for(let i=0;i<32;i++){
       const z=bz-4.4+(i+.5)*.275;
@@ -207,35 +207,41 @@ export function makeRiver({scene,small,clock,nightMix,fade,edge}){
     });
     flow.forceSinglePass=true;
     const surface=mesh(g,flow);surface.name='Headwater, trout pond and cascade';surface.renderOrder=1;
-    const mist=new T.InstancedMesh(new T.PlaneGeometry(),new T.MeshBasicMaterial({
+    const mist=new T.InstancedMesh(quad,new T.MeshBasicMaterial({
       map:fade,color:0xe3f5ff,transparent:true,opacity:.48,depthWrite:false,side:T.DoubleSide
     }),small?108:184);
     mist.material.forceSinglePass=true;
+    mist.instanceMatrix.setUsage(T.DynamicDrawUsage);
     mist.name='Sea spray';mist.frustumCulled=false;mist.renderOrder=2;scene.add(mist);
-    const m=new T.Object3D();
     let mistNight=null;
-    function spray(t,camera,night){
+    function spray(t,camera,night,inView){
       const pos=camera.position;
-      mist.visible=pos.x> -22 && pos.z< -20;
+      mist.visible=pos.x> -22 && pos.z< -20 && (!inView || inView(16.2,-5,-70.1,12.5));
       if(!mist.visible)return;
       if(mistNight!==night){mistNight=night;mist.material.color.setHex(night?0x627496:0xe3f5ff)}
-      m.quaternion.copy(camera.quaternion);
+      const e=camera.matrixWorld.elements,arr=mist.instanceMatrix.array;
+      const r0=e[0],r1=e[1],r2=e[2],r4=e[4],r5=e[5],r6=e[6],r8=e[8],r9=e[9],r10=e[10];
       for(let i=0;i<mist.count;i++){
         const f=(t*(.33+.13*(i%4))+i*.618)%1;
         const a=sin(i*3.4),b=cos(i*24);
+        let px,py,pz,sx,sy;
         if(i%5===0){
-          m.position.set(lipX+4.4*f,lip-11.8*f*f,mouth+a*(span+.56*f));
-          m.scale.set(.23+.63*f,.47+2*f,1);
+          px=lipX+4.4*f;py=lip-11.8*f*f;pz=mouth+a*(span+.56*f);
+          sx=.23+.63*f;sy=.47+2*f;
         }else if(i%5===1){
           // Fine spray peels away from the core in smaller arcs.
-          m.position.set(15.66+f*(3.25+1.6*b),-9.78+f*(7+3*b)*(1-f),mouth+a*(span+1.8*f));
-          m.scale.setScalar(.23+.52*sin(PI*f));
+          px=15.66+f*(3.25+1.6*b);py=-9.78+f*(7+3*b)*(1-f);pz=mouth+a*(span+1.8*f);
+          sx=sy=.23+.52*sin(PI*f);
         }else{
           const drift=i%3===0?1:3.9+1.65*b;
-          m.position.set(15.28+f*drift,-10.04+f*(13.9+5.6*b)*(1-f),mouth+a*(span+1.35*f));
-          m.scale.setScalar((1.52+f*3.19)*(1-smooth((f-.52)/.48)));
+          px=15.28+f*drift;py=-10.04+f*(13.9+5.6*b)*(1-f);pz=mouth+a*(span+1.35*f);
+          sx=sy=(1.52+f*3.19)*(1-smooth((f-.52)/.48));
         }
-        m.updateMatrix();mist.setMatrixAt(i,m.matrix);
+        const k=i*16;
+        arr[k]=r0*sx;arr[k+1]=r1*sx;arr[k+2]=r2*sx;arr[k+3]=0;
+        arr[k+4]=r4*sy;arr[k+5]=r5*sy;arr[k+6]=r6*sy;arr[k+7]=0;
+        arr[k+8]=r8;arr[k+9]=r9;arr[k+10]=r10;arr[k+11]=0;
+        arr[k+12]=px;arr[k+13]=py;arr[k+14]=pz;arr[k+15]=1;
       }
       mist.instanceMatrix.needsUpdate=true;
     }

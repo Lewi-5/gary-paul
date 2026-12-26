@@ -1,21 +1,67 @@
 import * as T from 'three';
 import {collection} from './collection.js';
+import {loadImage} from './instances.js';
 
 const previews=/** @type {Record<string,string>} */(import.meta.glob('./exhibition/*.webp',{eager:true,import:'default'}));
 
 // One set of triangles and one texture per area. Positions and normals also
 // drive the viewing prompt so the preview and the inspection always agree.
 export function makePaintings(scene){
-  const areas=new Map(),spots=[];
-  const loader=new T.TextureLoader();
+  const areas=new Map(),spots=[],prefetched=new Map();
   const {sin,cos,min,ceil,sqrt}=Math;
+  let disposed=false;
+  function attach(group,img){
+    const mat=group.mesh.material;
+    if(mat.map)return;
+    const map=new T.Texture(img);
+    map.colorSpace=T.SRGBColorSpace;
+    map.anisotropy=2;
+    map.needsUpdate=true;
+    mat.map=map;
+    mat.needsUpdate=true;
+    group.mesh.visible=group.range<3025;
+  }
+  function preload(area){
+    const url=previews['./exhibition/'+area+'.webp'];
+    if(!url)return Promise.resolve();
+    let entry=prefetched.get(area);
+    if(!entry){
+      entry={img:null,promise:null};
+      entry.promise=loadImage(url).then(img=>{
+        if(disposed)return;
+        entry.img=img;
+        const group=areas.get(area);
+        if(group?.mesh)attach(group,img);
+      },()=>{
+        prefetched.delete(area);
+      });
+      prefetched.set(area,entry);
+    }
+    return entry.promise;
+  }
+  function loadArea(area,group){
+    if(group.loading)return;
+    const pre=prefetched.get(area);
+    if(pre?.img){attach(group,pre.img);return}
+    const url=previews['./exhibition/'+area+'.webp'];
+    if(!url)return;
+    const version=++group.version;
+    group.loading=true;
+    (pre?pre.promise.then(()=>pre.img):loadImage(url)).then(img=>{
+      if(disposed||group.version!==version)return;
+      group.loading=false;
+      if(img)attach(group,img);
+    },()=>{
+      if(group.version===version)group.loading=false;
+    });
+  }
   function hang(area,index,x,y,z,yaw,maxWidth,maxHeight){
     const works=collection[area],work=works[index];
     if(!work)return {w:1.16,h:1.79};
     const ratio=work[2]/work[3];
     const w=min(maxWidth,maxHeight*ratio),h=w/ratio;
     const nx=sin(yaw),nz=cos(yaw);
-    if(!areas.has(area))areas.set(area,{positions:[],uv:[],range:Infinity});
+    if(!areas.has(area))areas.set(area,{positions:[],uv:[],range:Infinity,loading:false,version:0});
     const group=areas.get(area);
     const cols=ceil(sqrt(works.length)),rows=ceil(works.length/cols);
     const col=index%cols,row=Math.floor(index/cols);
@@ -29,7 +75,7 @@ export function makePaintings(scene){
     return {w,h};
   }
   function finish(){
-    for(const group of areas.values()){
+    for(const [area,group] of areas){
       const geometry=new T.BufferGeometry();
       geometry.setAttribute('position',new T.Float32BufferAttribute(group.positions,3));
       geometry.setAttribute('uv',new T.Float32BufferAttribute(group.uv,2));
@@ -37,6 +83,8 @@ export function makePaintings(scene){
       group.mesh=new T.Mesh(geometry,new T.MeshBasicMaterial());
       group.mesh.visible=false;
       scene.add(group.mesh);
+      const pre=prefetched.get(area);
+      if(pre?.img)attach(group,pre.img);
     }
   }
   const direction=new T.Vector3();
@@ -62,22 +110,24 @@ export function makePaintings(scene){
     const nightChanged=night!==lastNight;
     lastNight=night;
     const tint=night?0xecd9bc:0xffffff;
-    for(const [area,{range,mesh}] of areas){
+    for(const [area,group] of areas){
+      const {range,mesh}=group;
       const mat=mesh.material;
-      if(range>4900&&mat.map){
-        mat.map.dispose();mat.map=null;
+      if(range>4900){
+        if(group.loading){group.version++;group.loading=false}
+        if(mat.map){mat.map.dispose();mat.map=null}
+        prefetched.delete(area);
       }
-      if(range<2025&&!mat.map){
-        const map=loader.load(previews['./exhibition/'+area+'.webp']);
-        map.colorSpace=T.SRGBColorSpace;
-        map.anisotropy=2;
-        mat.map=map;mat.needsUpdate=true;
-      }
+      if(range<2500&&!mat.map)loadArea(area,group);
       mesh.visible=!!mat.map&&range<3025;
       if(nightChanged)mat.color.setHex(tint);
     }
     return best;
   }
-  return {hang,finish,update};
+  function dispose(){
+    disposed=true;
+    prefetched.clear();
+  }
+  return {hang,finish,preload,update,dispose};
 }
 

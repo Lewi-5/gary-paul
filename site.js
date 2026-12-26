@@ -118,11 +118,15 @@ start.onclick = async () => {
     } catch { audioContext = null; }
     const {enterWalk} = await import('./walk.js');
     if (ticket !== request) { gl.getExtension('WEBGL_lose_context')?.loseContext(); return; }
-    tour.prepend(canvas);
-    tour.hidden = false;
-    canvas.tabIndex = -1;
-    canvas.focus({preventScroll:true});
-    cleanup = enterWalk(canvas, gl, touch, fallback, audioContext);
+    cleanup = await enterWalk(canvas, gl, touch, fallback, audioContext, () => {
+      if (ticket !== request) return false;
+      tour.prepend(canvas);
+      tour.hidden = false;
+      canvas.tabIndex = -1;
+      canvas.focus({preventScroll:true});
+      return true;
+    });
+    if (ticket !== request && cleanup) { cleanup(); cleanup = null; }
   } catch (e) { if (ticket === request) fallback(e); }
 };
 $('#exit').onclick = leave;
